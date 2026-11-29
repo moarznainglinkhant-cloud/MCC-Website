@@ -136,6 +136,7 @@
     var names = {};           // id -> display_name
     var todos = [];
     var newsletters = [];
+    var designedIssues = [];   // designed email issues hosted on the site (newsletter/issues.json)
     var todoFilter = "open";
 
     // Pings once on open, then every minute while the tab is visible (and once when it's hidden).
@@ -1353,10 +1354,34 @@
       return li;
     }
 
+    // Designed issues: the finished email, hosted as a page on the site. Listed from
+    // newsletter/issues.json; "public": false means only execs see it here for now.
+    function designedItem(d) {
+      var li = el("li", "nl-row");
+      var main = el("div", "nl-main");
+      main.appendChild(el("span", "nl-name", d.name));
+      main.appendChild(el("span", "nl-meta", "Designed email" + (d.date ? " \u00b7 " + dueLabel(d.date) : "")));
+      li.appendChild(main);
+      li.appendChild(el("span", "nl-status " + (d.public ? "nl-status-published" : "nl-status-in_review"), d.public ? "On the site" : "Execs only"));
+      var acts = el("div", "nl-acts");
+      var preview = el("button", "link-btn", "Preview");
+      preview.type = "button";
+      preview.addEventListener("click", function () { openDesignedPreview(d); });
+      acts.appendChild(preview);
+      var open = el("a", "link-btn", "Open page");
+      open.href = d.path;
+      open.target = "_blank";
+      open.rel = "noopener";
+      acts.appendChild(open);
+      li.appendChild(acts);
+      return li;
+    }
+
     function renderNewsletters() {
       var list = $("nl-list");
       list.innerHTML = "";
-      if (!newsletters.length) {
+      designedIssues.forEach(function (d) { list.appendChild(designedItem(d)); });
+      if (!newsletters.length && !designedIssues.length) {
         list.appendChild(el("li", "empty", "No newsletters yet."));
         return;
       }
@@ -1704,12 +1729,32 @@
       });
     }
 
+    function loadDesignedIssues() {
+      return fetch("newsletter/issues.json", { cache: "no-cache" })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (list) {
+          designedIssues = (Array.isArray(list) ? list : []).filter(function (d) {
+            return d && typeof d.name === "string" && typeof d.path === "string" && /^newsletter\/[\w-]+\/$/.test(d.path);
+          });
+        })
+        .catch(function () { designedIssues = []; });
+    }
+
     function loadNewsletters() {
+      loadDesignedIssues().then(function () { if (!$("nl-panel").hidden) renderNewsletters(); });
       return sb.from("newsletters")
         .select("id, name, status, edit_link, publish_link, updated_at")
         .order("updated_at", { ascending: false })
         .then(function (r) {
-          if (r.error) { $("nl-panel").hidden = true; $("nl-missing").hidden = false; return; }
+          if (r.error) {
+            newsletters = [];
+            $("nl-missing").hidden = false;
+            loadDesignedIssues().then(function () {
+              $("nl-panel").hidden = !designedIssues.length;
+              if (designedIssues.length) renderNewsletters();
+            });
+            return;
+          }
           newsletters = r.data || [];
           $("nl-panel").hidden = false;
           $("nl-missing").hidden = true;
@@ -1794,10 +1839,43 @@
 
     function closeNewsletterPreview() {
       $("nl-preview-overlay").hidden = true;
+      var fr = $("nl-preview-frame");
+      if (fr) fr.remove();
+      $("nl-preview-overlay").classList.remove("is-page");
+    }
+
+    function openDesignedPreview(d) {
+      var overlay = $("nl-preview-overlay"), stateEl = $("nl-preview-state"), body = $("nl-preview-content");
+      $("nl-preview-title").textContent = d.name;
+      $("nl-preview-meta").textContent = d.public ? "Designed email \u00b7 on the site" : "Designed email \u00b7 execs only";
+      body.hidden = true;
+      body.innerHTML = "";
+      overlay.classList.add("is-page");
+      var old = $("nl-preview-frame");
+      if (old) old.remove();
+      var fr = document.createElement("iframe");
+      fr.id = "nl-preview-frame";
+      fr.className = "nl-preview-frame";
+      fr.title = d.name;
+      fr.src = d.path;
+      stateEl.textContent = "Loading\u2026";
+      stateEl.hidden = false;
+      fr.addEventListener("load", function () {
+        stateEl.hidden = true;
+        try {
+          var h = fr.contentDocument.documentElement.scrollHeight;
+          if (h) fr.style.height = h + "px";
+        } catch (e) { /* cross-origin: keep the CSS height */ }
+      });
+      body.parentNode.appendChild(fr);
+      overlay.hidden = false;
     }
 
     function openNewsletterPreview(n) {
       var overlay = $("nl-preview-overlay"), stateEl = $("nl-preview-state"), body = $("nl-preview-content");
+      var oldFr = $("nl-preview-frame");
+      if (oldFr) oldFr.remove();
+      $("nl-preview-overlay").classList.remove("is-page");
       $("nl-preview-title").textContent = n.name;
       $("nl-preview-meta").textContent = "Edited " + when(n.updated_at);
       body.hidden = true;
