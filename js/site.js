@@ -2977,7 +2977,8 @@ var MCC_TEAM_PHOTOS = {
   "kaung min phyo": "images/team/martin.jpg",       // alt: images/team/martin-ocean.jpg
   "eaint myint mo kyaw": "images/team/catherine.jpg",
   "thant thiri oo": "images/team/tina.jpg",
-  "su april aung": "images/team/su-april.jpg"
+  "su april aung": "images/team/su-april.jpg",
+  "eaint htoo pyae aung": "images/team/lulu.jpg"
 };
 // Optional uncropped originals: shown when someone opens a profile and clicks the photo.
 // Same keys as above. Without an entry here, the click shows the round photo's own file.
@@ -2986,7 +2987,8 @@ var MCC_TEAM_PHOTOS_FULL = {
   "kaung min phyo": "images/team/martin-full.jpg",  // alt: images/team/martin-ocean-full.jpg
   "eaint myint mo kyaw": "images/team/catherine-full.jpg",
   "thant thiri oo": "images/team/tina-full.jpg",
-  "su april aung": "images/team/su-april-full.jpg"
+  "su april aung": "images/team/su-april-full.jpg",
+  "eaint htoo pyae aung": "images/team/lulu-full.jpg"
 };
 function teamPhoto(r) {
   const col = (r.photo || r.photo_url || r.image || "").trim();
