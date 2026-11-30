@@ -63,33 +63,56 @@
     return root;
   }
 
+  // Designed (HTML email) issues live in the repo under newsletter/<id>/ and are
+  // listed in newsletter/issues.json; only entries with "public": true show here.
+  function loadDesignedIssues() {
+    return fetch("newsletter/issues.json", { cache: "no-cache" })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (list) {
+        return (Array.isArray(list) ? list : []).filter(function (d) {
+          return d && d.public && typeof d.path === "string" && /^newsletter\/[\w-]+\/$/.test(d.path);
+        });
+      })
+      .catch(function () { return []; });
+  }
+
+  function addRow(listEl, name, href, metaText) {
+    var li = document.createElement("li");
+    li.className = "nl-pub-row";
+    var a = document.createElement("a");
+    a.className = "nl-pub-name";
+    a.href = href;
+    a.textContent = name;
+    var meta = document.createElement("span");
+    meta.className = "nl-pub-meta";
+    meta.textContent = metaText;
+    li.appendChild(a);
+    li.appendChild(meta);
+    listEl.appendChild(li);
+  }
+
   function renderList() {
     var stateEl = $("nl-pub-list-state"), emptyEl = $("nl-pub-empty"), listEl = $("nl-pub-list");
-    window.MCC_SUPABASE.from("newsletters")
+    var designed = loadDesignedIssues();
+    var docs = configured ? window.MCC_SUPABASE.from("newsletters")
       .select("id, name, updated_at, publish_link")
       .order("updated_at", { ascending: false })
-      .then(function (r) {
-        if (r.error) { stateEl.textContent = "Couldn't load the newsletter list right now."; return; }
-        var rows = (r.data || []).filter(function (n) { return n.publish_link; });
-        stateEl.hidden = true;
-        if (!rows.length) { emptyEl.hidden = false; return; }
-        rows.forEach(function (n) {
-          var li = document.createElement("li");
-          li.className = "nl-pub-row";
-          var a = document.createElement("a");
-          a.className = "nl-pub-name";
-          a.href = "newsletter.html?id=" + encodeURIComponent(n.id);
-          a.textContent = n.name;
-          var meta = document.createElement("span");
-          meta.className = "nl-pub-meta";
-          meta.textContent = "Updated " + formatDate(n.updated_at);
-          li.appendChild(a);
-          li.appendChild(meta);
-          listEl.appendChild(li);
-        });
-        listEl.hidden = false;
-      })
-      .catch(function () { stateEl.textContent = "Couldn't reach the server."; });
+      .then(function (r) { return r.error ? null : (r.data || []).filter(function (n) { return n.publish_link; }); },
+            function () { return null; }) : Promise.resolve([]);
+    Promise.all([designed, docs]).then(function (res) {
+      var des = res[0], rows = res[1];
+      if (rows === null && !des.length) { stateEl.textContent = "Couldn't load the newsletter list right now."; return; }
+      stateEl.hidden = true;
+      rows = rows || [];
+      if (!des.length && !rows.length) { emptyEl.hidden = false; return; }
+      des.forEach(function (d) {
+        addRow(listEl, d.name, d.path, d.date ? formatDate(d.date + "T12:00:00") : "");
+      });
+      rows.forEach(function (n) {
+        addRow(listEl, n.name, "newsletter.html?id=" + encodeURIComponent(n.id), "Updated " + formatDate(n.updated_at));
+      });
+      listEl.hidden = false;
+    });
   }
 
   function renderIssue(id) {
@@ -126,13 +149,9 @@
       });
   }
 
-  if (!configured) {
-    $("nl-pub-list-state").textContent = "The newsletter isn't connected yet.";
-    return;
-  }
-  window.MCC_SUPABASE = window.supabase.createClient(cfg.url, cfg.key);
+  if (configured) window.MCC_SUPABASE = window.supabase.createClient(cfg.url, cfg.key);
 
   var params = new URLSearchParams(location.search);
   var id = params.get("id");
-  if (id) renderIssue(id); else renderList();
+  if (id && configured) renderIssue(id); else renderList();
 })();
