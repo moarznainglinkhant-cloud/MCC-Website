@@ -4123,7 +4123,9 @@ document.addEventListener("DOMContentLoaded", initSnowEasterEgg);
    and at the ends, so the letters stay readable. Nothing else
    on the page changes. The settled snow stays until the page
    is left.
-   Dec–Feb, Toronto time, once per visit (sessionStorage).
+   It only plays when the weather says so: when it is snowing in
+   Toronto, or snow is in today's Toronto forecast (Open-Meteo).
+   Once per visit (sessionStorage).
    Skipped for reduced-motion visitors and on every other page.
    Add ?snow to the homepage URL to replay it any time of year
    (?snow=off hides it).
@@ -4132,15 +4134,48 @@ function initHomeSnow() {
   const param = new URLSearchParams(location.search).get("snow");
   if (param === "off") return;
   if (!/(^|\/)(index\.html)?$/.test(location.pathname)) return;   // homepage only
+  const forced = param !== null;
   const month = Number(new Intl.DateTimeFormat("en-CA",
     { timeZone: "America/Toronto", month: "numeric" }).format(new Date())); // 1–12
-  const forced = param !== null;
-  if (!forced && month !== 12 && month > 2) return;
+  if (!forced && month > 4 && month < 10) return;                  // May–Sept: it doesn't snow in Toronto, so don't even ask
   const SEEN = "mcc_snow_seen";
-  try { if (!forced && sessionStorage.getItem(SEEN)) return; sessionStorage.setItem(SEEN, "1"); } catch (_) {}
+  try { if (!forced && sessionStorage.getItem(SEEN)) return; } catch (_) {}
   if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   if (typeof Path2D === "undefined" || !CanvasRenderingContext2D.prototype.roundRect) return;
-  setTimeout(start, 3300);                 // after the Mingalabar handwriting has played
+  const t0 = performance.now();
+  const go = () => {
+    try { sessionStorage.setItem(SEEN, "1"); } catch (_) {}
+    setTimeout(start, Math.max(0, 3300 - (performance.now() - t0)));   // after the Mingalabar handwriting has played
+  };
+  if (forced) { go(); return; }
+  snowInTorontoToday().then(yes => { if (yes) go(); });
+
+  // Is it snowing in Toronto right now, or is snow in today's forecast? Asked of Open-Meteo (free, no key),
+  // for the St. George campus. The answer is kept for 30 minutes per tab. No answer (offline, blocked,
+  // slow) counts as "no": the page simply stays as it is.
+  function snowInTorontoToday() {
+    const KEY = "mcc_snow_wx", SNOW_CODES = [71, 73, 75, 77, 85, 86];
+    try {
+      const c = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (c && Date.now() - c.t < 30 * 60 * 1000) return Promise.resolve(!!c.snow);
+    } catch (_) {}
+    if (!window.fetch || !window.AbortController) return Promise.resolve(false);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
+    const url = "https://api.open-meteo.com/v1/forecast?latitude=43.6629&longitude=-79.3957" +
+      "&current=snowfall,weather_code&daily=snowfall_sum,weather_code&timezone=America%2FToronto&forecast_days=1";
+    return fetch(url, { signal: ctl.signal })
+      .then(r => { if (!r.ok) throw new Error("weather " + r.status); return r.json(); })
+      .then(d => {
+        const now = d.current || {}, day = d.daily || {};
+        const today = k => (Array.isArray(day[k]) ? day[k][0] : null);
+        const snow = Number(now.snowfall) > 0 || SNOW_CODES.includes(now.weather_code) ||
+                     Number(today("snowfall_sum")) > 0 || SNOW_CODES.includes(today("weather_code"));
+        try { sessionStorage.setItem(KEY, JSON.stringify({ t: Date.now(), snow })); } catch (_) {}
+        return snow;
+      })
+      .catch(() => false)
+      .then(v => { clearTimeout(timer); return v; });
+  }
 
   function start() {
     const D = Math.min(window.devicePixelRatio || 1, 2);
