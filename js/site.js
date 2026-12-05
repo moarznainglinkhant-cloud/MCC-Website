@@ -4109,9 +4109,248 @@ document.addEventListener("DOMContentLoaded", initEventTilt);
 document.addEventListener("DOMContentLoaded", initRegisterButtons);
 document.addEventListener("DOMContentLoaded", initGreeting);
 document.addEventListener("DOMContentLoaded", initSnowEasterEgg);
-document.addEventListener("DOMContentLoaded", initFallingLeaves);
 
-// TEMP snow preview: open the homepage with ?snow to watch it (the script lives in _proto/, which isn't published).
-if (/[?&]snow\b/.test(location.search)) setTimeout(() => {
-  const s = document.createElement("script"); s.src = "_proto/snow-preview.js"; document.body.appendChild(s);
-}, 3300);
+/* ============================================================
+   HOMEPAGE SNOW (winter counterpart to the falling leaves)
+   A snowfall over the homepage for about half a minute: a few
+   hundred flakes in four depths blow across it in gusts (they
+   part around the cursor), and snow piles up in soft shaded
+   caps on the Mingalabar heading, the two hero buttons and the
+   top of the photo collage. Caps follow the real shape of each
+   surface: thick on flat tops, thinning to nothing on slopes
+   and at the ends, so the letters stay readable. Nothing else
+   on the page changes. The settled snow stays until the page
+   is left.
+   Dec–Feb, Toronto time, once per visit (sessionStorage).
+   Skipped for reduced-motion visitors and on every other page.
+   Add ?snow to the homepage URL to replay it any time of year
+   (?snow=off hides it).
+   ============================================================ */
+function initHomeSnow() {
+  const param = new URLSearchParams(location.search).get("snow");
+  if (param === "off") return;
+  if (!/(^|\/)(index\.html)?$/.test(location.pathname)) return;   // homepage only
+  const month = Number(new Intl.DateTimeFormat("en-CA",
+    { timeZone: "America/Toronto", month: "numeric" }).format(new Date())); // 1–12
+  const forced = param !== null;
+  if (!forced && month !== 12 && month > 2) return;
+  const SEEN = "mcc_snow_seen";
+  try { if (!forced && sessionStorage.getItem(SEEN)) return; sessionStorage.setItem(SEEN, "1"); } catch (_) {}
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof Path2D === "undefined" || !CanvasRenderingContext2D.prototype.roundRect) return;
+  setTimeout(start, 3300);                 // after the Mingalabar handwriting has played
+
+  function start() {
+    const D = Math.min(window.devicePixelRatio || 1, 2);
+    const rand = (a, b) => a + Math.random() * (b - a);
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "falling-snow";
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:40";
+    document.body.appendChild(canvas);
+    const x = canvas.getContext("2d");
+    let W = 0, H = 0, dirty = true;
+    function size() { W = innerWidth; H = innerHeight; canvas.width = W * D; canvas.height = H * D; dirty = true; }
+    size();
+
+    // ---- flake sprites: a soft white tuft with a cool halo; "soft" ones are out of focus, close to the lens
+    function sprite(core) {
+      const S = 96, c = document.createElement("canvas"); c.width = c.height = S;
+      const g = c.getContext("2d"), m = S / 2;
+      let gr = g.createRadialGradient(m, m + 3, 0, m, m + 3, m);
+      gr.addColorStop(0, "rgba(58,78,128,0.24)"); gr.addColorStop(0.45, "rgba(58,78,128,0.09)"); gr.addColorStop(1, "rgba(58,78,128,0)");
+      g.fillStyle = gr; g.fillRect(0, 0, S, S);
+      gr = g.createRadialGradient(m, m, 0, m, m, m * 0.66);
+      gr.addColorStop(0, "#fff"); gr.addColorStop(core, "rgba(255,255,255,0.98)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gr; g.fillRect(0, 0, S, S);
+      return c;
+    }
+    const SPR = [sprite(0.7), sprite(0.62), sprite(0.4), sprite(0.12)];   // far, middle, near, lens
+
+    // ---- surfaces that hold snow. Each keeps the outline of its top (one height per px column) and how
+    //      deep the snow is in every column. Snow only ever arrives from above, so whatever is open to
+    //      the sky collects it, at the same rate everywhere, exactly like a real snowfall.
+    const PAD = 16, DEPTH = Math.max(5, Math.min(8, innerWidth / 160));   // px of snow a flat top ends up with
+    const REPOSE = 1.0;                                  // fresh snow holds about a 45° slope; anything steeper slides
+    let surfaces = [];
+    function surface(el, paint, at) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 4) return;
+      const gw = Math.ceil(r.width) + PAD * 2, gh = Math.ceil(r.height) + PAD * 2;
+      const o = document.createElement("canvas"); o.width = gw; o.height = gh;
+      const g = o.getContext("2d"); g.fillStyle = "#000"; g.translate(PAD, PAD); paint(g, r);
+      const a = g.getImageData(0, 0, gw, gh).data;
+      const top = new Float32Array(gw).fill(-1);         // first solid pixel from above = what a falling flake meets
+      for (let c = 0; c < gw; c++) for (let y = 0; y < gh; y++) if (a[(y * gw + c) * 4 + 3] > 120) { top[c] = y; break; }
+      // a narrow slot between two taller strokes holds nothing you would see: snow there drops through
+      const holds = new Uint8Array(gw);
+      for (let c = 1; c < gw - 1; c++) {
+        if (top[c] < 0) continue;
+        let l = false, rr = false;
+        for (let d = 1; d <= 6; d++) { if (c - d >= 0 && top[c - d] >= 0 && top[c - d] <= top[c] - 4) l = true; if (c + d < gw && top[c + d] >= 0 && top[c + d] <= top[c] - 4) rr = true; }
+        holds[c] = l && rr ? 0 : 1;
+      }
+      const cv = document.createElement("canvas"); cv.width = gw * D; cv.height = gh * D;
+      const item = { el, gw, gh, top, holds, h: new Float32Array(gw), cv, cx: cv.getContext("2d"), stale: false, busy: 0, painted: 0, acc: 0,
+        w0: r.width, h0: r.height, spec: [el, paint] };
+      if (at === undefined) surfaces.push(item); else surfaces[at] = item;
+    }
+    // a little snow lands in column c (spread over its neighbours, as a flake is wider than a pixel)
+    function deposit(s, c, m) {
+      for (let d = -1; d <= 1; d++) { const i = c + d; if (i > 0 && i < s.gw - 1 && s.holds[i]) s.h[i] += m * (d ? 0.25 : 0.5); }
+      s.stale = true; s.busy = 1.5;
+    }
+    // let the pile find its shape: snow slides downhill wherever it is steeper than it can hold, drops off
+    // open edges, lands on anything lower beside it, and its surface slowly rounds off
+    function relax(s) {
+      const { top, h, gw, holds } = s;
+      for (let sweep = 0; sweep < 4; sweep++) {
+        const fwd = sweep & 1;
+        for (let n = 1; n < gw - 1; n++) {
+          const c = fwd ? n : gw - 1 - n;
+          if (top[c] < 0 || h[c] <= 0) continue;
+          for (let side = 0; side < 2; side++) {
+            const j = c + ((side ^ fwd) ? 1 : -1);
+            if (!holds[j] || top[j] - top[c] > 3) { if (h[c] > REPOSE) h[c] -= (h[c] - REPOSE) * 0.5; continue; }   // an edge: what overhangs it breaks off and falls clear
+            if (top[c] - top[j] > 3) continue;                                                                // a wall: snow banks up against it
+            const drop = (top[j] - h[j]) - (top[c] - h[c]);
+            if (drop > REPOSE) { const q = Math.min(h[c], (drop - REPOSE) * 0.25); h[c] -= q; h[j] += q; }
+          }
+        }
+      }
+      for (let c = 1; c < gw - 1; c++) {                 // settling: sharp bumps and dips even out
+        if (h[c] <= 0 || h[c - 1] <= 0 || h[c + 1] <= 0) continue;
+        const bend = (top[c - 1] - h[c - 1]) + (top[c + 1] - h[c + 1]) - 2 * (top[c] - h[c]);
+        h[c] = Math.max(0, h[c] - bend * 0.12);
+      }
+    }
+    // paint a surface's snow: a soft cool edge all round so white reads on cream, then the snow itself
+    function paintCap(s) {
+      const g = s.cx, { gw, gh, top, h } = s;
+      g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, gw, gh);
+      const trace = (dy, sink) => {
+        g.beginPath();
+        let c = 0;
+        while (c < gw) {
+          if (h[c] < 0.5) { c++; continue; }
+          let e = c + 1; while (e < gw && h[e] >= 0.5 && Math.abs(top[e] - top[e - 1]) <= 2.5) e++;   // a step in the surface starts a new pile
+          if (e - c < 2) { c = e; continue; }
+          g.moveTo(c, top[c] + Math.min(sink, h[c]) + dy);
+          for (let i = c; i < e; i++) g.lineTo(i + 0.5, top[i] - h[i] + dy);
+          for (let i = e - 1; i >= c; i--) g.lineTo(i + 0.5, top[i] + Math.min(sink, h[i]) + dy);
+          g.closePath(); c = e;
+        }
+      };
+      const soft = px => { if ("filter" in g) g.filter = px ? "blur(" + px + "px)" : "none"; };
+      g.fillStyle = "rgba(44,62,112,0.26)"; soft(1.8); trace(1.2, 2.2); g.fill(); soft(0);
+      g.fillStyle = "#FFFFFF"; trace(0, 1.6); g.fill();
+      g.globalCompositeOperation = "source-atop";         // a faint cool shade where the snow meets its surface
+      g.fillStyle = "rgba(150,176,222,0.38)"; soft(1.3); g.beginPath();
+      for (let c = 0; c < gw; c++) if (h[c] >= 0.5) g.rect(c, top[c] - Math.min(2.2, h[c] * 0.3), 1.2, 5);
+      g.fill(); soft(0);
+      g.globalCompositeOperation = "source-over";
+      s.stale = false;
+    }
+    const rounded = rad => (g, r) => { const R = Math.min(rad, r.height / 2); g.beginPath(); g.roundRect(0, 0, r.width, r.height, R); g.fill(); };
+    function collect() {
+      surfaces = [];
+      const svg = document.getElementById("js-greet");   // the heading: its handwritten SVG ink, rasterised exactly
+      if (svg) surface(svg, (g, r) => {
+        const vb = svg.viewBox.baseVal, s = Math.min(r.width / vb.width, r.height / vb.height);
+        g.translate((r.width - vb.width * s) / 2 - vb.x * s, (r.height - vb.height * s) / 2 - vb.y * s); g.scale(s, s);
+        svg.querySelectorAll(".greet-ink path").forEach(p => g.fill(new Path2D(p.getAttribute("d"))));
+      });
+      document.querySelectorAll(".hero .cta-row .btn").forEach(b => surface(b, rounded(999)));
+      const panels = [...document.querySelectorAll(".hero .collage .panel")];
+      panels.filter(p => { const r = p.getBoundingClientRect();        // only panels with nothing sitting on top of them
+        return !panels.some(q => { const o = q.getBoundingClientRect(); return q !== p && o.bottom <= r.top + 1 && o.right > r.left && o.left < r.right; }); })
+        .forEach(p => surface(p, rounded(parseFloat(getComputedStyle(p).borderTopLeftRadius) || 0)));
+    }
+    collect();
+
+    // ---- falling flakes in four depths
+    const flakes = [];
+    const SPEC = [   // radius, fall speed, opacity, how much the wind carries it
+      { r: [1.1, 2.0], v: [26, 42], a: [0.65, 0.9], w: 0.45 },      // far
+      { r: [1.8, 3.4], v: [48, 78], a: [0.9, 1], w: 0.8 },         // middle: at the depth of the page, lands on things
+      { r: [3.6, 6.2], v: [88, 128], a: [0.75, 0.95], w: 1.15 },   // near
+      { r: [9, 20], v: [150, 215], a: [0.3, 0.55], w: 1.6 },       // out of focus, right at the lens
+    ];
+    function spawn(y) {
+      const z = Math.random(), layer = z < 0.48 ? 0 : z < 0.85 ? 1 : z < 0.97 ? 2 : 3, S = SPEC[layer];
+      flakes.push({ x: rand(-0.25 * W - 40, W + 40), y: y ?? -rand(8, 40) - S.r[1], r: rand(...S.r), layer,
+        v: rand(...S.v), ph: rand(0, 6.3), ph2: rand(0, 6.3), sw: rand(10, 30), a: rand(...S.a), w: S.w, vx: 0 });
+    }
+    let mx = -1e4, my = -1e4;
+    addEventListener("pointermove", e => { if (e.pointerType === "mouse") { mx = e.clientX; my = e.clientY; } }, { passive: true });
+    const gust = t => 26 + Math.max(0, Math.sin(t * 0.23) * 1.3 - 0.25) * 70 * (0.7 + 0.3 * Math.sin(t * 1.7));
+
+    const SNOWFALL = 34;                                 // seconds of snowfall, easing in and out
+    const envAt = t => t < SNOWFALL ? Math.max(0, Math.min(1, t / 2.5, (SNOWFALL - t) / 6)) : 0;
+    let total = 0; for (let t = 0; t < SNOWFALL; t += 0.1) total += envAt(t) * 0.1;
+    let last = performance.now(), T = 0, raf = 0, spawnAcc = 0, prev = "";
+    const density = () => Math.max(220, Math.min(760, W * H / 1500));
+    for (let i = 0, n = density() * 0.35; i < n; i++) spawn(rand(-H * 0.2, H * 0.75));   // already snowing when it begins
+    function frame(now) {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+      const env = envAt(T), wind = gust(T);
+      spawnAcc += env * density() * 66 / H * dt;         // keeps roughly density() flakes in the air
+      while (spawnAcc >= 1) { spawn(); spawnAcc--; }
+
+      if (surfaces.some(s => !s.el.isConnected)) collect();              // the hero photos were re-rendered: find them again
+      const rects = surfaces.map(s => s.el.getBoundingClientRect());
+      surfaces.forEach((s, i) => {                       // size changed (entrance animation, resize, language switch): that surface starts again bare
+        if (Math.abs(rects[i].width - s.w0) > 0.75 || Math.abs(rects[i].height - s.h0) > 0.75) { surface(...s.spec, i); dirty = true; }
+      });
+      for (const s of surfaces) {
+        // most of a snowfall is too fine to see: it lands evenly, DEPTH px on anything flat by the time it stops
+        s.acc += env * (DEPTH / total) * s.gw * dt / 0.4;
+        while (s.acc >= 1) { deposit(s, (Math.random() * s.gw) | 0, 0.4); s.acc--; }
+        if (s.busy > 0) { relax(s); s.busy -= dt; s.stale = true; }
+        if (s.stale && T - s.painted > 0.12) { paintCap(s); s.painted = T; dirty = true; }
+      }
+      // once the sky is empty, only repaint when the settled snow has to move (scroll, hover lift, resize)
+      const key = rects.map(r => r.left.toFixed(1) + "," + r.top.toFixed(1)).join(";");
+      if (!flakes.length && !dirty && key === prev) return;
+      prev = key; dirty = false;
+
+      x.setTransform(D, 0, 0, D, 0, 0); x.clearRect(0, 0, W, H);
+      const draw = f => { const sz = f.r * 2 / 0.66; x.globalAlpha = f.a; x.drawImage(SPR[f.layer], f.x - sz / 2, f.y - sz / 2, sz, sz); };
+      for (let i = flakes.length - 1; i >= 0; i--) {
+        const f = flakes[i];
+        let ax = 0; const dx = f.x - mx, dy = f.y - my, d2 = dx * dx + dy * dy;
+        if (d2 < 8100 && f.layer < 3) ax = (dx / Math.sqrt(d2 + 1)) * 280 * (1 - d2 / 8100);   // part around the cursor
+        f.vx += (ax - f.vx) * Math.min(1, dt * 4);
+        f.y += f.v * dt * (1 + 0.12 * Math.sin(T * 0.9 + f.ph2));
+        f.x += (wind * f.w + Math.sin(T * 1.1 + f.ph) * f.sw + Math.sin(T * 2.7 + f.ph2) * f.sw * 0.35 + f.vx) * dt;
+        if (f.y > H + 40 || f.x > W + 80) { flakes.splice(i, 1); continue; }
+        if (f.layer === 1) {                             // the middle layer is at the depth of the page: it lands on the caps
+          let landed = false;
+          for (let j = 0; j < surfaces.length && !landed; j++) {
+            const s = surfaces[j], r = rects[j], c = Math.round(f.x - (r.left - PAD));
+            if (c < 1 || c >= s.gw - 1 || !s.holds[c]) continue;
+            const yTop = r.top - PAD + s.top[c] - s.h[c];
+            if (f.y >= yTop && f.y <= yTop + 7) { deposit(s, c, f.r * 0.5); landed = true; }
+          }
+          if (landed) { flakes.splice(i, 1); continue; }
+        }
+        if (f.layer < 2) draw(f);                        // far and middle flakes fall behind the settled snow...
+      }
+      x.globalAlpha = 1;
+      surfaces.forEach((s, i) => { const r = rects[i]; if (r.bottom < -PAD || r.top > H + PAD) return;
+        x.drawImage(s.cv, r.left - PAD, r.top - PAD, s.gw, s.gh); });
+      for (const f of flakes) if (f.layer >= 2) draw(f); // ...near ones pass in front of it
+      x.globalAlpha = 1;
+    }
+    raf = requestAnimationFrame(frame);
+    addEventListener("resize", size);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    });
+  }
+}
+
+document.addEventListener("DOMContentLoaded", initFallingLeaves);
+document.addEventListener("DOMContentLoaded", initHomeSnow);
