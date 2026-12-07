@@ -2979,7 +2979,8 @@ var MCC_TEAM_PHOTOS = {
   "thant thiri oo": "images/team/tina.jpg",
   "su april aung": "images/team/su-april.jpg",
   "eaint htoo pyae aung": "images/team/lulu.jpg",
-  "thant thu raeil tun": "images/team/hauk.jpg"
+  "thant thu raeil tun": "images/team/hauk.jpg",
+  "su thiri khit": "images/team/su-khit.jpg"
 };
 // Optional uncropped originals: shown when someone opens a profile and clicks the photo.
 // Same keys as above. Without an entry here, the click shows the round photo's own file.
@@ -2990,7 +2991,8 @@ var MCC_TEAM_PHOTOS_FULL = {
   "thant thiri oo": "images/team/tina-full.jpg",
   "su april aung": "images/team/su-april-full.jpg",
   "eaint htoo pyae aung": "images/team/lulu-full.jpg",
-  "thant thu raeil tun": "images/team/hauk-full.jpg"
+  "thant thu raeil tun": "images/team/hauk-full.jpg",
+  "su thiri khit": "images/team/su-khit-full.jpg"
 };
 function teamPhoto(r) {
   const col = (r.photo || r.photo_url || r.image || "").trim();
